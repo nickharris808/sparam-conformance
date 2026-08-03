@@ -275,3 +275,64 @@ def test_readme_verdict_table_matches_the_scorer():
     readme = (HERE / "README.md").read_text(encoding="utf-8")
     for verdict in ("CONFORMING", "INCOMPLETE", "NOT CONFORMING"):
         assert f"`{verdict}`" in readme, f"README does not document the {verdict} verdict"
+
+
+# ------------------------------------------------ the stdlib verifier
+
+def test_verify_py_runs_clean_on_the_committed_corpus() -> None:
+    """The first command on the landing page must work from a clean clone."""
+    import subprocess
+    import sys
+
+    repo = Path(__file__).resolve().parents[1]
+    proc = subprocess.run(
+        [sys.executable, "verify.py"], cwd=repo, capture_output=True, text=True
+    )
+    assert proc.returncode == 0, f"verify.py failed on a clean corpus:\n{proc.stdout}\n{proc.stderr}"
+    assert "consistent:" in proc.stdout
+
+
+def test_verify_py_actually_catches_a_tampered_corpus() -> None:
+    """A verifier that cannot fail is decoration. Prove it fails when it should."""
+    import shutil
+    import subprocess
+    import sys
+    import tempfile
+
+    repo = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp) / "corpus"
+        shutil.copytree(
+            repo, work, ignore=shutil.ignore_patterns(".git", "__pycache__", ".ruff_cache")
+        )
+        victim = work / "data" / "passive_line.s2p"
+        victim.write_text(victim.read_text(encoding="utf-8") + "\n! tampered\n", encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, "verify.py"], cwd=work, capture_output=True, text=True
+        )
+    assert proc.returncode == 1, "verify.py passed a corpus with an altered file"
+    assert "sha256 mismatch" in proc.stdout
+
+
+def test_the_readme_quickstart_transcript_matches_the_real_output() -> None:
+    """The captured output on the landing page must be what the tool prints."""
+    import subprocess
+    import sys
+
+    repo = Path(__file__).resolve().parents[1]
+    proc = subprocess.run(
+        [sys.executable, "verify.py"], cwd=repo, capture_output=True, text=True
+    )
+    readme = (repo / "README.md").read_text(encoding="utf-8")
+
+    # Compare the whole captured block, not a few substrings. A truncated or
+    # reordered transcript passed a substring check happily, which is the
+    # "quickstart whose output no longer matched" failure this suite exists
+    # to catch.
+    marker = "```\n$ python3 verify.py\n"
+    start = readme.index(marker) + len(marker)
+    block = readme[start : readme.index("```", start)].rstrip("\n")
+    assert block == proc.stdout.rstrip("\n"), (
+        "the README transcript is not what verify.py prints.\n"
+        f"--- README ---\n{block}\n--- actual ---\n{proc.stdout.rstrip()}"
+    )
